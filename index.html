@@ -1,0 +1,590 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI摄像头交互：赛博钟馗戏剧台</title>
+    <!-- 引入 MediaPipe 摄像头核心组件与手势识别库 -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    
+    <style>
+        body {
+            margin: 0;
+            background: #0f0f15;
+            color: #fff;
+            font-family: "Microsoft YaHei", sans-serif;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            width: 100vw;
+            height: 100vh;
+            box-sizing: border-box;
+            padding: 20px;
+        }
+
+        /* 顶部导航布局 */
+        header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            height: 60px;
+            margin-bottom: 15px;
+        }
+        .title-group h1 {
+            margin: 0;
+            font-size: 24px;
+            color: #ff4d4d;
+            font-weight: bold;
+            letter-spacing: 1px;
+        }
+        .title-group p {
+            margin: 3px 0 0 0;
+            font-size: 12px;
+            color: #888;
+        }
+        .camera-status-badge {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+            padding: 6px 14px;
+            border-radius: 20px;
+            font-size: 12px;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .status-dot {
+            width: 8px;
+            height: 8px;
+            background-color: #55ff55;
+            border-radius: 50%;
+            display: inline-block;
+            box-shadow: 0 0 8px #55ff55;
+        }
+
+        /* 主体内容区域 */
+        main {
+            display: flex;
+            flex: 1;
+            gap: 20px;
+            height: calc(100vh - 115px);
+            min-height: 0; /* 允许子元素在 flex 布局中收缩 */
+        }
+
+        /* 左侧控制栏 */
+        #sidebar {
+            width: 320px;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+            overflow-y: auto;
+            padding-right: 5px;
+        }
+
+        /* 画框通用容器样式 */
+        .frame-box {
+            background: rgba(20, 20, 30, 0.95);
+            border: 1px solid #3a1a1a;
+            border-radius: 8px;
+            padding: 12px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.3);
+        }
+        .frame-title {
+            font-size: 13px;
+            font-weight: bold;
+            color: #ff4d4d;
+            border-left: 3px solid #ff4d4d;
+            padding-left: 8px;
+            margin-bottom: 10px;
+        }
+
+        /* 摄像头画面预览框 */
+        #webcam-container {
+            width: 100%;
+            height: 180px;
+            background: #000;
+            border-radius: 6px;
+            overflow: hidden;
+            position: relative;
+            border: 1px solid #222;
+        }
+        #webcam { 
+            width: 100%; 
+            height: 100%; 
+            object-fit: cover; 
+            transform: scaleX(-1); 
+        }
+
+        /* 手势指南详情样式 */
+        .gesture-guide-list {
+            list-style: none;
+            padding: 0;
+            margin: 0;
+            font-size: 12px;
+            color: #bbb;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .gesture-guide-list li {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .highlight-val {
+            color: #ffbb00;
+            font-weight: bold;
+        }
+        .status-txt { 
+            color: #55ff55; 
+            font-weight: bold; 
+        }
+
+        /* 底部操作提示框 */
+        .tips-box {
+            font-size: 11px;
+            color: #888;
+            line-height: 1.5;
+            margin-top: auto; /* 始终被挤压到侧边栏底部 */
+        }
+
+        /* 右侧综合展示区域：包括舞台和下方状态面板 */
+        #content-area {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            min-width: 0;
+        }
+
+        /* 🎭【右侧戏剧舞台】 */
+        #stage {
+            flex: 1;
+            position: relative;
+            background: radial-gradient(circle at center, #421616 0%, #150606 100%);
+            border-radius: 8px;
+            overflow: hidden;
+            border: 1px solid #3a1a1a;
+            box-shadow: 0 8px 24px rgba(0,0,0,0.6);
+        }
+        
+        /* 戏台背景实体图 */
+        .stage-bg-img {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: fill;
+            z-index: 1;       
+        }
+        
+        /* 木偶根节点 */
+        #puppet-root {
+            position: absolute;
+            left: 50%;       
+            top: 58%;        
+            width: 450px;    
+            height: 600px;   
+            transform: translate(-50%, -50%);
+            transform-origin: center bottom;
+            pointer-events: none;
+            z-index: 5;
+        }
+        .status-layer { 
+            width: 100%; 
+            height: 100%; 
+            position: absolute; 
+            display: none; 
+            transform-origin: center bottom; 
+        }
+        
+        /* 胶片级完全重叠机制 */
+        .part { 
+            position: absolute; 
+            width: 100%; 
+            height: 100%; 
+            top: 0; 
+            left: 0; 
+            background-size: 100% 100%; 
+            background-repeat: no-repeat; 
+            background-position: top left; 
+        }
+        
+        #layer-attack { display: block; }
+        .layer-body { z-index: 2; }  
+        .layer-front { z-index: 5; } 
+
+        /* 肩膀圆心旋转轴 */
+        .sword-bone-attack { transform-origin: 61% 32%; }  
+        .sword-bone-standby { transform-origin: 59% 34%; } 
+
+        /* 底部当前状态栏 */
+        #status-bar {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+        }
+        .status-bar-title {
+            align-self: center;
+            font-size: 12px;
+            color: #888;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+        }
+        .status-cards-container {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 15px;
+        }
+        .status-card {
+            background: rgba(20, 20, 30, 0.95);
+            border: 1px solid #3a1a1a;
+            border-radius: 6px;
+            padding: 12px 20px;
+            display: flex;
+            align-items: center;
+            gap: 15px;
+        }
+        .status-card-icon {
+            font-size: 24px;
+            color: #ff4d4d;
+            background: rgba(255, 77, 77, 0.1);
+            width: 40px;
+            height: 40px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 50%;
+        }
+        .status-card-info {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+        }
+        .status-card-label {
+            font-size: 11px;
+            color: #666;
+        }
+        .status-card-value {
+            font-size: 16px;
+            font-weight: bold;
+            color: #eee;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 顶部导航区 -->
+    <header>
+        <div class="title-group">
+            <h1>钟馗 AI 莱西木偶戏</h1>
+            <p>手势识别控制木偶互动演出</p>
+        </div>
+        <div class="camera-status-badge">
+            <span class="status-dot"></span>
+            <span>摄像头状态：<span style="color:#55ff55;">已连接</span></span>
+        </div>
+    </header>
+
+    <!-- 主体内容区 -->
+    <main>
+        <!-- 左侧AI控制面板 -->
+        <div id="sidebar">
+            <!-- 画面预览画框 -->
+            <div class="frame-box">
+                <div class="frame-title">画面预览</div>
+                <div id="webcam-container">
+                    <video id="webcam" autoplay playsinline></video>
+                </div>
+            </div>
+
+            <!-- 左手手势指南画框 -->
+            <div class="frame-box">
+                <div class="frame-title">左手手势 (动作切换)</div>
+                <ul class="gesture-guide-list">
+                    <li>
+                        <span>当前动作：</span>
+                        <span id="txt-left-state" class="status-txt">张开 (完整劈砍形态 - 待机)</span>
+                    </li>
+                    <li style="border-top: 1px solid rgba(255,255,255,0.05); margin-top:5px; padding-top:5px; color:#888;">
+                        <span>动作切换说明 (通过左手控形态)：</span>
+                    </li>
+                    <li>
+                        <span>🖐 摊掌：</span>
+                        <span>劈砍待机姿态</span>
+                    </li>
+                    <li>
+                        <span>✊ 握拳：</span>
+                        <span>完整站立姿态</span>
+                    </li>
+                    <li>
+                        <span>✌ 剪刀：</span>
+                        <span>完整扇子防御</span>
+                    </li>
+                </ul>
+            </div>
+
+            <!-- 右手手势指南画框 -->
+            <div class="frame-box">
+                <div class="frame-title">右手手势 (台前操控)</div>
+                <ul class="gesture-guide-list">
+                    <li>
+                        <span>手掌移动：</span>
+                        <span>木偶随手走位</span>
+                    </li>
+                    <li>
+                        <span>捏合控制：</span>
+                        <span>手指捏合缩放</span>
+                    </li>
+                    <li>
+                        <span>倾斜手掌：</span>
+                        <span>木偶身体倾斜</span>
+                    </li>
+                    <li>
+                        <span>特技动作：</span>
+                        <span id="txt-right-action" class="highlight-val">无</span>
+                    </li>
+                </ul>
+            </div>
+            
+            <!-- 操作提示 -->
+            <div class="frame-box tips-box">
+                <div class="frame-title" style="color: #888; border-color: #555;">操作提示</div>
+                请确保双手动效清晰可见，光线充足，距离摄像头适中。左手切换动作，右手控制木偶位置和大小。右手比✌可触发特技。
+            </div>
+        </div>
+
+        <!-- 右侧舞台与状态综合区 -->
+        <div id="content-area">
+            <!-- 🎭 戏剧舞台 -->
+            <div id="stage">
+                <!-- 戏台背景 -->
+                <img class="stage-bg-img" src="莱西木偶戏台设计.png" alt="戏台背景加载中">
+
+                <!-- 钟馗木偶 -->
+                <div id="puppet-root">
+                    <!-- 1. 【张开状态】：完整劈砍形态 -->
+                    <div id="layer-attack" class="status-layer">
+                        <div class="part layer-body" style="background-image: url('钟馗劈砍身体躯干.png');"></div>
+                        <div id="a-sword" class="part layer-front sword-bone-attack" style="background-image: url('钟馗劈砍独立右臂与剑.png');"></div>
+                    </div>
+
+                    <!-- 2. 【握拳状态】：完整站立姿态 -->
+                    <div id="layer-standby" class="status-layer">
+                        <div class="part layer-body" style="background-image: url('钟馗站立身体躯干.png');"></div>
+                        <div id="s-sword" class="part layer-front sword-bone-standby" style="background-image: url('钟馗站立右手与剑.png');"></div>
+                    </div>
+
+                    <!-- 3. 【V字键状态】：完整扇子防御形态 -->
+                    <div id="layer-defense" class="status-layer">
+                        <div class="part layer-body" style="background-image: url('钟馗扇子防御.png');"></div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 📊 底部当前状态栏 -->
+            <div id="status-bar">
+                <div class="status-bar-title">当前状态</div>
+                <div class="status-cards-container">
+                    <!-- 动作卡片 -->
+                    <div class="status-card">
+                        <div class="status-card-icon">🎭</div>
+                        <div class="status-card-info">
+                            <span class="status-card-label">当前动作</span>
+                            <span id="card-action-val" class="status-card-value" style="color: #55ff55;">张开</span>
+                        </div>
+                    </div>
+                    <!-- 位置卡片 -->
+                    <div class="status-card">
+                        <div class="status-card-icon">📍</div>
+                        <div class="status-card-info">
+                            <span class="status-card-label">木偶位置 (X, Y)</span>
+                            <span class="status-card-value"><span id="txt-x">0</span>, <span id="txt-y">0</span></span>
+                        </div>
+                    </div>
+                    <!-- 缩放与倾斜卡片 -->
+                    <div class="status-card">
+                        <div class="status-card-icon">📏</div>
+                        <div class="status-card-info">
+                            <span class="status-card-label">木偶缩放 & 倾斜</span>
+                            <span class="status-card-value"><span id="txt-scale">1.00</span>x (<span id="txt-tilt">0</span>°)</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <!-- 逻辑控制脚本 -->
+    <script>
+        const puppetRoot = document.getElementById('puppet-root');
+        const standbySword = document.getElementById('s-sword');
+        const attackSword = document.getElementById('a-sword');
+        
+        const txtLeftState = document.getElementById('txt-left-state');
+        const cardActionVal = document.getElementById('card-action-val');
+        const txtX = document.getElementById('txt-x');
+        const txtY = document.getElementById('txt-y');
+        const txtScale = document.getElementById('txt-scale');
+        const txtTilt = document.getElementById('txt-tilt');
+        const txtRightAction = document.getElementById('txt-right-action');
+
+        const layers = {
+            'Open': document.getElementById('layer-attack'),   
+            'Fist': document.getElementById('layer-standby'),  
+            'V_Sign': document.getElementById('layer-defense') 
+        };
+
+        let state = {
+            currentStatus: 'Open',
+            x: 0, y: 0, scale: 1.0, tilt: 0,
+            breathTime: 0,
+            isSlashing: false, 
+            slashProgress: 0
+        };
+
+        function getDistance(p1, p2) {
+            return Math.sqrt(Math.pow(p1.x - p2.x, 2) + Math.pow(p1.y - p2.y, 2));
+        }
+
+        function isFingerOpen(landmarks, tipIdx, dipIdx) {
+            return landmarks[tipIdx].y < landmarks[dipIdx].y;
+        }
+
+        function recognizeGesture(landmarks) {
+            const indexOpen = isFingerOpen(landmarks, 8, 6);
+            const middleOpen = isFingerOpen(landmarks, 12, 10);
+            const ringOpen = isFingerOpen(landmarks, 16, 14);
+            const pinkyOpen = isFingerOpen(landmarks, 20, 18);
+
+            if (indexOpen && middleOpen && !ringOpen && !pinkyOpen) return 'V_Sign';
+            if (!indexOpen && !middleOpen && !ringOpen && !pinkyOpen) return 'Fist';
+            return 'Open';
+        }
+
+        function onResults(results) {
+            let leftHand = null;
+            let rightHand = null;
+
+            if (results.multiHandLandmarks && results.multiHandedness) {
+                for (let i = 0; i < results.multiHandLandmarks.length; i++) {
+                    const label = results.multiHandedness[i].label;
+                    if (label === 'Left') rightHand = results.multiHandLandmarks[i];
+                    if (label === 'Right') leftHand = results.multiHandLandmarks[i];
+                }
+            }
+
+            // 1. 左手形态控制
+            if (leftHand) {
+                const gesture = recognizeGesture(leftHand);
+                if (gesture !== state.currentStatus && !state.isSlashing) {
+                    Object.values(layers).forEach(layer => layer.style.display = 'none');
+                    state.currentStatus = gesture;
+                    layers[state.currentStatus].style.display = 'block';
+                    
+                    if (gesture === 'Open') {
+                        txtLeftState.innerText = "张开 (劈砍待机姿态)";
+                        cardActionVal.innerText = "张开";
+                        cardActionVal.style.color = "#55ff55";
+                    }
+                    if (gesture === 'Fist') {
+                        txtLeftState.innerText = "握拳 (完整站立姿态)";
+                        cardActionVal.innerText = "劈砍";
+                        cardActionVal.style.color = "#ffbb00";
+                    }
+                    if (gesture === 'V_Sign') {
+                        txtLeftState.innerText = "V字键 (完整扇子防御)";
+                        cardActionVal.innerText = "防御";
+                        cardActionVal.style.color = "#ff4d4d";
+                    }
+                }
+            }
+
+            // 2. 右手控制动作
+            if (rightHand) {
+                const wrist = rightHand[0];
+                const indexTip = rightHand[8];
+                const thumbTip = rightHand[4];
+
+                const targetX = (0.5 - wrist.x) * 450;
+                const targetY = (wrist.y - 0.5) * 250;
+                state.x += (targetX - state.x) * 0.2;
+                state.y += (targetY - state.y) * 0.2;
+
+                const pinchDist = getDistance(thumbTip, indexTip);
+                const targetScale = Math.min(Math.max(pinchDist * 5, 0.7), 1.4);
+                state.scale += (targetScale - state.scale) * 0.2;
+
+                if (rightHand[17] && rightHand[5]) {
+                    const angle = Math.atan2(rightHand[17].y - rightHand[5].y, rightHand[17].x - rightHand[5].x);
+                    let rawTilt = (angle * 180 / Math.PI) + 90;
+                    if (rawTilt > 180) rawTilt -= 360;
+                    if (rawTilt < -180) rawTilt += 360;
+                    const targetTilt = Math.min(Math.max(rawTilt, -30), 30);
+                    state.tilt += (targetTilt - state.tilt) * 0.2;
+                }
+
+                // 判断右手如果比出 ✌ (V_Sign) 手势，且钟馗当前处于劈砍形态，立即触发快速劈砍
+                const rightGesture = recognizeGesture(rightHand);
+                if (rightGesture === 'V_Sign' && state.currentStatus === 'Open' && !state.isSlashing) {
+                    state.isSlashing = true;
+                    state.slashProgress = 0;
+                    txtRightAction.innerText = "✌ 手势识别：触发快速劈砍！";
+                    setTimeout(() => txtRightAction.innerText = "无", 1200);
+                }
+            } else {
+                state.tilt += (0 - state.tilt) * 0.1;
+            }
+
+            txtX.innerText = Math.round(state.x);
+            txtY.innerText = Math.round(state.y);
+            txtScale.innerText = state.scale.toFixed(2);
+            txtTilt.innerText = Math.round(state.tilt);
+        }
+
+        const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+        hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+        hands.onResults(onResults);
+
+        const videoElement = document.getElementById('webcam');
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({ image: videoElement }); },
+            width: 640, height: 480
+        });
+        camera.start();
+
+        function renderLoop() {
+            puppetRoot.style.left = `calc(50% + ${state.x}px)`;
+            puppetRoot.style.top = `calc(58% + ${state.y}px)`;
+
+            state.breathTime += 0.04;
+            let breathScale = 1.0 + Math.sin(state.breathTime) * 0.012;
+            let finalScale = state.scale * breathScale;
+
+            puppetRoot.style.transform = `translate(-50%, -50%) scale(${finalScale}) rotate(${state.tilt}deg)`;
+
+            if (state.currentStatus === 'Open') {
+                if (state.isSlashing) {
+                    state.slashProgress += 0.14;
+                    if (state.slashProgress >= Math.PI) {
+                        state.isSlashing = false;
+                        attackSword.style.transform = `rotate(0deg)`;
+                    } else {
+                        // 统一在比✌时，执行顺滑的下劈动作
+                        let slashAngle = Math.sin(state.slashProgress) * -65;
+                        attackSword.style.transform = `rotate(${slashAngle}deg)`;
+                    }
+                } else {
+                    attackSword.style.transform = `rotate(${Math.sin(Date.now() * 0.005) * 7}deg)`;
+                }
+            } 
+            else if (state.currentStatus === 'Fist') {
+                standbySword.style.transform = `rotate(${Math.sin(Date.now() * 0.005) * 6}deg)`;
+            }
+
+            requestAnimationFrame(renderLoop);
+        }
+        requestAnimationFrame(renderLoop);
+    </script>
+</body>
+</html>
